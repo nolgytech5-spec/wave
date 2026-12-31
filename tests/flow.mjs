@@ -168,7 +168,7 @@ console.log('Passed: encrypted digit cues match the exact speech sample boundari
 const messageDetails={name:'Message QA',phone:'0000000000',photo:details.photo,message:'Please contact me if you are available.',consent:true};
 const messageCode=await invite();
 assert.equal((await call('/api/contact/'+messageCode,'POST',messageDetails)).status,409);
-assert.equal((await call('/api/contact/'+'0'.repeat(32),'POST',messageDetails)).status,409);
+assert.equal((await call('/api/contact/'+'0'.repeat(32),'POST',messageDetails)).status,201);
 const expired = await getTestInvite(messageCode);
 async function getTestInvite(code){const obj=await env.REQUESTS.get('invite/'+code);return await obj.json()}
 await env.REQUESTS.put('invite/'+messageCode,JSON.stringify({...expired,created:Date.now()-8*86400000}));
@@ -201,5 +201,10 @@ assert.equal((await call('/api/contact/'+messageCode,'POST',messageDetails)).sta
 assert.equal((await data('/api/invite/'+messageCode)).state,'expired');
 assert.equal((await call('/api/request','POST',{...details,inviteCode:messageCode,earlyPhoneReview:true})).status,409);
 const legacyCode=await invite(),legacyMessageToken='a'.repeat(48);await env.REQUESTS.put('contact/'+legacyCode,JSON.stringify({token:legacyMessageToken,name:'Legacy contact',created:Date.now(),messages:[{from:'visitor',text:'Legacy',at:Date.now()}]}));assert.equal((await data('/api/contact/'+legacyCode+'/'+legacyMessageToken)).messages[0].text,'Legacy');
-const gone=await invite();await env.REQUESTS.put('invite/'+gone,JSON.stringify({code:gone,created:Date.now()-15*86400000}));assert.equal((await data('/api/invite/'+gone)).contactAvailable,false);
+const gone=await invite();await env.REQUESTS.put('invite/'+gone,JSON.stringify({code:gone,created:Date.now()-15*86400000}));assert.equal((await data('/api/invite/'+gone)).contactAvailable,true);
 console.log('Passed: expired-only private contact, consent and selfie required, separate visitors, isolated replies and closure, legacy access, optional phone private, unread alerts, authenticated reply, withdrawal, exchange stays expired.');
+
+const publicContact=await call('/api/contact/public','POST',{...messageDetails,name:'Public message QA',message:'Hello from the main shortcut'});assert.equal(publicContact.status,201);const publicToken=(await publicContact.json()).token;const publicThread='/api/contact/public/'+publicToken;
+assert.equal((await data(publicThread)).messages[0].text,'Hello from the main shortcut');assert.equal((await call('/api/contact/'+messageCode+'/'+publicToken)).status,404);
+const publicAdmin=(await data('/api/admin/messages','GET',undefined,true)).messages.find(r=>r.name==='Public message QA');assert(publicAdmin.unread);assert.equal((await call('/api/admin/messages/'+publicAdmin.code,'POST',{action:'reply',message:'Public reply test'},true)).status,200);assert.equal((await data(publicThread)).messages.at(-1).text,'Public reply test');assert.equal((await call(publicThread,'DELETE')).status,200);
+console.log('Passed: public and missing/expired invitation messaging, isolated private replies and one-time exchange gate.');
