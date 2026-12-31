@@ -6,12 +6,12 @@ const env={OWNER_PHONE:'111222333444',ADMIN_KEY:'test-only',REQUESTS:{get:async 
 const call=(p,method='GET',body,admin=false)=>app.fetch(new Request('https://test.example'+p,{method,headers:{Origin:'https://test.example',...(admin?{Authorization:'Bearer test-only'}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined}),env);
 const data=async(...args)=>(await call(...args)).json();
 const list=()=>data('/api/admin','GET',undefined,true);
-const privacy={finalReviewRequired:true,earlyPhoneReview:false,marketingConsent:false};
+const privacy={finalReviewRequired:true,earlyPhoneReview:false};
 for(const path of ['/','/owner']){const page=await (await call(path)).text();assert(!page.includes(env.OWNER_PHONE));for(const m of page.matchAll(/<script>([\s\S]*?)<\/script>/g))new vm.Script(m[1])}
 assert.equal((await call('/api/admin')).status,401);
 const details={name:'Test Visitor',phone:'1234567890',facebook:'https://www.facebook.com/test.profile',photo:'data:image/jpeg;base64,/9j/abcd',consent:true,mutual:true};
 const ownerPhoto='data:image/jpeg;base64,/9j/efgh';
-const publicPage=await (await call('/')).text();assert(!publicPage.includes('Master Admin'));assert(!publicPage.includes('id="earlyPhoneReview"'));assert(publicPage.includes('person who sent this invitation'));
+const publicPage=await (await call('/')).text();assert(!publicPage.includes('Master Admin'));assert(!publicPage.includes('id="earlyPhoneReview"'));assert(!publicPage.toLowerCase().includes('marketing'));assert(!(await (await call('/owner')).text()).includes('Marketing opt-ins'));assert(publicPage.includes('person who sent this invitation'));
 const oldRequest=async d=>{const id=crypto.randomUUID().replaceAll('-','')+'1111111111111111',token=crypto.randomUUID().replaceAll('-','')+'2222222222222222';await env.REQUESTS.put('request/'+id,JSON.stringify({id,visitorToken:token,name:d.name,phone:d.phone,facebook:d.facebook||undefined,photo:d.photo,ownerCanKeepCopy:!!d.ownerCanKeepCopy,finalReviewRequired:true,...(d.earlyPhoneReview?{earlyPhoneReviewAt:Date.now()}:{}),...(d.marketingConsent?{marketingConsentAt:Date.now()}:{}),status:'pending',created:Date.now()}));await env.REQUESTS.put('visitor/'+token,id);return{id:token}};
 const invite=async()=>{const r=await call('/api/admin/invites','POST',{},true);assert.equal(r.status,201);return (await r.json()).code};
 const newRequest=async d=>data('/api/request','POST',{...d,earlyPhoneReview:true,inviteCode:await invite()});
@@ -72,7 +72,7 @@ console.log('Passed: one-time atomic viewing, no photo in status GET, approval r
 
 const {id:optToken}=await newRequest({...details,name:'Opt-in QA',marketingConsent:true});
 const opt=(await list()).requests.find(r=>r.name==='Opt-in QA');
-assert.equal(opt.phone,details.phone);assert.equal(opt.earlyPhoneReview,true);assert.equal(opt.marketingConsent,true);assert.equal(opt.phoneOwnershipVerified,false);assert.equal(opt.phoneReviewed,false);
+assert.equal(opt.phone,details.phone);assert.equal(opt.earlyPhoneReview,true);assert.equal(opt.marketingConsent,undefined);assert.equal(opt.phoneOwnershipVerified,false);assert.equal(JSON.parse(db.get('request/'+opt.id).v).marketingConsentAt,undefined);assert.equal(opt.phoneReviewed,false);
 assert.equal((await call('/api/admin/'+opt.id,'POST',{action:'finalize'},true)).status,400);
 assert.equal((await call('/api/admin/'+opt.id,'POST',{action:'approve',ownerPhoto,consent:true},true)).status,200);
 assert.equal((await call('/api/status/'+optToken,'POST',{action:'view'})).status,200);
@@ -81,16 +81,16 @@ assert.equal((await call('/api/admin/'+opt.id,'POST',{action:'finalize'},true)).
 assert.equal((await call('/api/admin/'+opt.id,'POST',{action:'review_phone'},true)).status,200);
 assert.equal((await list()).requests.find(r=>r.id===opt.id).phoneReviewed,true);
 assert.equal((await call('/api/admin/'+opt.id,'POST',{action:'finalize'},true)).status,200);
-assert.deepEqual(await data('/api/status/'+optToken),{status:'approved',finalReviewRequired:true,earlyPhoneReview:true,marketingConsent:true,phoneReviewRequired:true,audioAvailable:true});
+assert.deepEqual(await data('/api/status/'+optToken),{status:'approved',finalReviewRequired:true,earlyPhoneReview:true,phoneReviewRequired:true,audioAvailable:true});
 assert.equal((await call('/api/status/'+optToken,'POST',{action:'revoke_marketing'})).status,200);
-assert.equal((await list()).requests.find(r=>r.id===opt.id).marketingConsent,false);
+assert.equal((await list()).requests.find(r=>r.id===opt.id).marketingConsent,undefined);
 await call('/api/status/'+optToken,'DELETE');
 const {id:revToken}=await oldRequest({...details,name:'Withdraw QA',earlyPhoneReview:true,marketingConsent:true});
 const revoked=(await list()).requests.find(r=>r.name==='Withdraw QA');
 assert.equal((await call('/api/status/'+revToken,'POST',{action:'revoke_early_phone'})).status,200);
 assert.equal((await list()).requests.find(r=>r.id===revoked.id).phone,undefined);
 assert.equal((await call('/api/admin/'+revoked.id,'POST',{action:'review_phone'},true)).status,400);
-assert.equal((await list()).requests.find(r=>r.id===revoked.id).marketingConsent,true);
+assert.equal((await list()).requests.find(r=>r.id===revoked.id).marketingConsent,undefined);
 await call('/api/status/'+revToken,'DELETE');
 const {id:marketingOnly}=await oldRequest({...details,name:'Marketing only QA',marketingConsent:true});
 assert.equal((await list()).requests.find(r=>r.name==='Marketing only QA').phone,undefined);
@@ -103,7 +103,7 @@ await call('/api/admin/'+legacyId,'POST',{action:'approve',ownerPhoto,consent:tr
 await call('/api/status/'+legacyToken,'POST',{action:'view'});
 await call('/api/status/'+legacyToken,'POST',{action:'approve'});
 assert.deepEqual(await data('/api/status/'+legacyToken),{status:'approved',audioAvailable:true});
-console.log('Passed: explicit early-access consent, distinct marketing opt-in, revocation, final approval gate, manual review without ownership claims, old requests unaffected.');
+console.log('Passed: explicit early-access consent, retired marketing access, consent withdrawal, final approval gate, manual review without ownership claims, old requests unaffected.');
 
 const {id:badToken}=await newRequest({...details,name:'Phone review QA',marketingConsent:true});
 const bad=(await list()).requests.find(r=>r.name==='Phone review QA');
@@ -130,7 +130,7 @@ assert.deepEqual(submissions.map(r=>r.status).sort(),[201,409]);
 const invitationToken=(await submissions.find(r=>r.status===201).json()).id;
 assert.equal((await data('/api/invite/'+code)).state,'claimed');
 const inviteReq=(await list()).requests.find(r=>r.name==='Invite QA'||r.name==='Invite replay QA');
-assert.equal(inviteReq.phone,details.phone);assert.equal(inviteReq.marketingConsent,false);
+assert.equal(inviteReq.phone,details.phone);assert.equal(inviteReq.marketingConsent,undefined);
 assert.equal((await call('/api/admin/'+inviteReq.id,'POST',{action:'review_phone'},true)).status,200);
 await call('/api/admin/'+inviteReq.id,'POST',{action:'approve',ownerPhoto,consent:true},true);
 await call('/api/status/'+invitationToken,'POST',{action:'view'});
