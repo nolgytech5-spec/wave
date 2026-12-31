@@ -7,3 +7,5 @@ This repository contains code only. Configure OWNER_PHONE and ADMIN_KEY as priva
 The free Render PostgreSQL instance expires after 30 days. Export or move to an appropriate persistent database before expiry. The free web service may sleep when idle.
 
 Run application tests with `npm test`. For actual deployment, start the server with the required environment variables.
+
+Owner review automatically refreshes every five seconds when no camera draft is active. A visitor opens the owner's selfie explicitly; the server consumes it atomically and the browser clears it after three seconds or when the page is hidden. There is no reopen or download control, but screenshots and screen recordings cannot be guaranteed to be prevented. Visitor photos are available only through the authenticated owner dashboard; a save control and retention past review require separate affirmative visitor consent. Existing requests without that consent remain review-only.

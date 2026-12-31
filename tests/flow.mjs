@@ -20,10 +20,14 @@ assert.equal((await call('/api/status/'+token,'POST',{action:'approve'})).status
 assert.equal((await call('/api/admin/'+adminId,'POST',{action:'approve'},true)).status,400);
 assert.equal((await call('/api/admin/'+adminId,'POST',{action:'approve',ownerPhoto,consent:false},true)).status,400);
 assert.equal((await call('/api/admin/'+adminId,'POST',{action:'approve',ownerPhoto,consent:true},true)).status,200);
-assert.deepEqual(await data('/api/status/'+token),{status:'awaiting_visitor',ownerPhoto});
+assert.deepEqual(await data('/api/status/'+token),{status:'awaiting_visitor',photoAvailable:true,photoViewed:false});
 r=(await list()).requests[0];assert.equal(r.phone,undefined);assert.equal(r.ownerPhoto,undefined);assert.equal(r.photo,undefined);
 assert.equal((await call('/api/status/'+adminId,'POST',{action:'approve'},true)).status,404);
 assert.equal((await call('/api/status/'+adminId)).status,404);
+assert.equal((await call('/api/status/'+token,'POST',{action:'approve'})).status,409);
+const views=await Promise.all([call('/api/status/'+token,'POST',{action:'view'}),call('/api/status/'+token,'POST',{action:'view'})]);assert.deepEqual(views.map(v=>v.status).sort(),[200,409]);assert.deepEqual(await views.find(v=>v.status===200).json(),{photo:ownerPhoto});
+assert.deepEqual(await data('/api/status/'+token),{status:'awaiting_visitor',photoAvailable:false,photoViewed:true});
+assert.equal((await call('/api/status/'+token,'POST',{action:'view'})).status,409);
 assert.equal((await call('/api/status/'+token,'POST',{action:'approve'})).status,200);
 assert.deepEqual(await data('/api/status/'+token),{status:'approved',phone:env.OWNER_PHONE});
 r=(await list()).requests[0];assert.equal(r.phone,details.phone);assert.equal(r.ownerPhoto,undefined);assert.equal(r.photo,undefined);assert(!JSON.stringify(r).includes(token));
@@ -38,3 +42,13 @@ r=(await list()).requests[0];assert.equal(r.phone,undefined);assert.equal(r.phot
 const oldId='a'.repeat(48);await env.REQUESTS.put('request/'+oldId,JSON.stringify({id:oldId,phone:'999999999',name:'Old Request',status:'approved',created:Date.now()}));
 assert.deepEqual(await data('/api/status/'+oldId),{status:'restart'});assert.equal((await list()).requests.find(r=>r.id===oldId).phone,undefined);
 console.log('Passed: mandatory phone, optional Facebook, both selfies and consent, secret per-visitor token, both numbers locked through owner approval, mutual reveal, decline, deletion, legacy safety, JS syntax.');
+
+const {id:token3}=await data('/api/request','POST',{...details,ownerCanKeepCopy:true});const admin3=(await list()).requests.find(r=>r.name===details.name).id;
+await call('/api/admin/'+admin3,'POST',{action:'approve',ownerPhoto,consent:true},true);
+assert.equal((await list()).requests.find(r=>r.id===admin3).photo,details.photo);
+assert.deepEqual(await data('/api/status/'+token3,'POST',{action:'view'}),{photo:ownerPhoto});
+await call('/api/status/'+token3,'POST',{action:'approve'});
+assert.equal((await list()).requests.find(r=>r.id===admin3).ownerCanKeepCopy,true);
+assert.equal((await list()).requests.find(r=>r.id===admin3).photo,details.photo);
+await call('/api/status/'+token3,'DELETE');
+console.log('Passed: one-time atomic viewing, no photo in status GET, approval requires viewing; only explicit consent permits owner retention.');
