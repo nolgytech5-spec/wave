@@ -1,0 +1,9 @@
+# Contact Exchange
+
+A private, mutual-consent number exchange. The visitor enters a phone number, optionally shares a Facebook profile URL, and captures a selfie. The owner must review the submission and capture their own selfie. Only after both agree are both phone numbers disclosed.
+
+This repository contains code only. Configure OWNER_PHONE and ADMIN_KEY as private Render environment variables. DATABASE_URL is supplied by the Render Blueprint. Never commit real phone numbers, credentials, or visitor data.
+
+The free Render PostgreSQL instance expires after 30 days. Export or move to an appropriate persistent database before expiry. The free web service may sleep when idle.
+
+Run application tests with `npm test`. For actual deployment, start the server with the required environment variables.
