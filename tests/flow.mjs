@@ -11,6 +11,7 @@ for(const path of ['/','/owner']){const page=await (await call(path)).text();ass
 assert.equal((await call('/api/admin')).status,401);
 const details={name:'Test Visitor',phone:'1234567890',facebook:'https://www.facebook.com/test.profile',photo:'data:image/jpeg;base64,/9j/abcd',consent:true,mutual:true};
 const ownerPhoto='data:image/jpeg;base64,/9j/efgh';
+const publicPage=await (await call('/')).text();assert(!publicPage.includes('Master Admin'));assert(!publicPage.includes('id="earlyPhoneReview"'));assert(publicPage.includes('person who sent this invitation'));
 const oldRequest=async d=>{const id=crypto.randomUUID().replaceAll('-','')+'1111111111111111',token=crypto.randomUUID().replaceAll('-','')+'2222222222222222';await env.REQUESTS.put('request/'+id,JSON.stringify({id,visitorToken:token,name:d.name,phone:d.phone,facebook:d.facebook||undefined,photo:d.photo,ownerCanKeepCopy:!!d.ownerCanKeepCopy,finalReviewRequired:true,...(d.earlyPhoneReview?{earlyPhoneReviewAt:Date.now()}:{}),...(d.marketingConsent?{marketingConsentAt:Date.now()}:{}),status:'pending',created:Date.now()}));await env.REQUESTS.put('visitor/'+token,id);return{id:token}};
 const invite=async()=>{const r=await call('/api/admin/invites','POST',{},true);assert.equal(r.status,201);return (await r.json()).code};
 const newRequest=async d=>data('/api/request','POST',{...d,earlyPhoneReview:true,inviteCode:await invite()});
