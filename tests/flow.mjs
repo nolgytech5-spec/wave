@@ -11,8 +11,12 @@ for(const path of ['/','/owner']){const page=await (await call(path)).text();ass
 assert.equal((await call('/api/admin')).status,401);
 const details={name:'Test Visitor',phone:'1234567890',facebook:'https://www.facebook.com/test.profile',photo:'data:image/jpeg;base64,/9j/abcd',consent:true,mutual:true};
 const ownerPhoto='data:image/jpeg;base64,/9j/efgh';
+const oldRequest=async d=>{const id=crypto.randomUUID().replaceAll('-','')+'1111111111111111',token=crypto.randomUUID().replaceAll('-','')+'2222222222222222';await env.REQUESTS.put('request/'+id,JSON.stringify({id,visitorToken:token,name:d.name,phone:d.phone,facebook:d.facebook||undefined,photo:d.photo,ownerCanKeepCopy:!!d.ownerCanKeepCopy,finalReviewRequired:true,...(d.earlyPhoneReview?{earlyPhoneReviewAt:Date.now()}:{}),...(d.marketingConsent?{marketingConsentAt:Date.now()}:{}),status:'pending',created:Date.now()}));await env.REQUESTS.put('visitor/'+token,id);return{id:token}};
+const invite=async()=>{const r=await call('/api/admin/invites','POST',{},true);assert.equal(r.status,201);return (await r.json()).code};
+const newRequest=async d=>data('/api/request','POST',{...d,earlyPhoneReview:true,inviteCode:await invite()});
+
 for(const invalid of [{phone:''},{consent:false},{mutual:false},{photo:undefined},{facebook:'https://facebook.com.evil.example/test'}])assert.equal((await call('/api/request','POST',{...details,...invalid})).status,400);
-const created=await call('/api/request','POST',details);assert.equal(created.status,201);const {id:token}=await created.json();
+const {id:token}=await oldRequest(details);
 let r=(await list()).requests[0];const adminId=r.id;
 assert.notEqual(adminId,token);assert(!JSON.stringify(r).includes(token));assert.equal(r.phone,undefined);assert.equal(r.photo,details.photo);
 assert.deepEqual(await data('/api/status/'+token),{status:'pending',...privacy});
@@ -45,7 +49,7 @@ r=(await list()).requests[0];assert.equal(r.phone,details.phone);assert.equal(r.
 assert.equal((await call('/api/status/'+token,'DELETE')).status,200);
 assert.equal((await call('/api/status/'+token)).status,404);
 assert.equal((await list()).requests.length,0);
-const {id:token2}=await data('/api/request','POST',{...details,facebook:''});const admin2=(await list()).requests[0].id;
+const {id:token2}=await oldRequest({...details,facebook:''});const admin2=(await list()).requests[0].id;
 await call('/api/admin/'+admin2,'POST',{action:'approve',ownerPhoto,consent:true},true);
 await call('/api/status/'+token2,'POST',{action:'reject'});
 assert.deepEqual(await data('/api/status/'+token2),{status:'rejected',rejectionReason:'declined'});
@@ -54,7 +58,7 @@ const oldId='a'.repeat(48);await env.REQUESTS.put('request/'+oldId,JSON.stringif
 assert.deepEqual(await data('/api/status/'+oldId),{status:'restart'});assert.equal((await list()).requests.find(r=>r.id===oldId).phone,undefined);
 console.log('Passed: mandatory phone, optional Facebook, both selfies and consent, secret per-visitor token, both numbers locked through owner approval, mutual reveal, decline, deletion, legacy safety, JS syntax.');
 
-const {id:token3}=await data('/api/request','POST',{...details,ownerCanKeepCopy:true});const admin3=(await list()).requests.find(r=>r.name===details.name).id;
+const {id:token3}=await oldRequest({...details,ownerCanKeepCopy:true});const admin3=(await list()).requests.find(r=>r.name===details.name).id;
 await call('/api/admin/'+admin3,'POST',{action:'approve',ownerPhoto,consent:true},true);
 assert.equal((await list()).requests.find(r=>r.id===admin3).photo,details.photo);
 assert.deepEqual(await data('/api/status/'+token3,'POST',{action:'view'}),{photo:ownerPhoto});
@@ -65,7 +69,7 @@ assert.equal((await list()).requests.find(r=>r.id===admin3).photo,details.photo)
 await call('/api/status/'+token3,'DELETE');
 console.log('Passed: one-time atomic viewing, no photo in status GET, approval requires viewing; only explicit consent permits owner retention.');
 
-const {id:optToken}=await data('/api/request','POST',{...details,name:'Opt-in QA',earlyPhoneReview:true,marketingConsent:true});
+const {id:optToken}=await newRequest({...details,name:'Opt-in QA',marketingConsent:true});
 const opt=(await list()).requests.find(r=>r.name==='Opt-in QA');
 assert.equal(opt.phone,details.phone);assert.equal(opt.earlyPhoneReview,true);assert.equal(opt.marketingConsent,true);assert.equal(opt.phoneOwnershipVerified,false);assert.equal(opt.phoneReviewed,false);
 assert.equal((await call('/api/admin/'+opt.id,'POST',{action:'finalize'},true)).status,400);
@@ -76,18 +80,18 @@ assert.equal((await call('/api/admin/'+opt.id,'POST',{action:'finalize'},true)).
 assert.equal((await call('/api/admin/'+opt.id,'POST',{action:'review_phone'},true)).status,200);
 assert.equal((await list()).requests.find(r=>r.id===opt.id).phoneReviewed,true);
 assert.equal((await call('/api/admin/'+opt.id,'POST',{action:'finalize'},true)).status,200);
-assert.deepEqual(await data('/api/status/'+optToken),{status:'approved',finalReviewRequired:true,earlyPhoneReview:true,marketingConsent:true,audioAvailable:true});
+assert.deepEqual(await data('/api/status/'+optToken),{status:'approved',finalReviewRequired:true,earlyPhoneReview:true,marketingConsent:true,phoneReviewRequired:true,audioAvailable:true});
 assert.equal((await call('/api/status/'+optToken,'POST',{action:'revoke_marketing'})).status,200);
 assert.equal((await list()).requests.find(r=>r.id===opt.id).marketingConsent,false);
 await call('/api/status/'+optToken,'DELETE');
-const {id:revToken}=await data('/api/request','POST',{...details,name:'Withdraw QA',earlyPhoneReview:true,marketingConsent:true});
+const {id:revToken}=await oldRequest({...details,name:'Withdraw QA',earlyPhoneReview:true,marketingConsent:true});
 const revoked=(await list()).requests.find(r=>r.name==='Withdraw QA');
 assert.equal((await call('/api/status/'+revToken,'POST',{action:'revoke_early_phone'})).status,200);
 assert.equal((await list()).requests.find(r=>r.id===revoked.id).phone,undefined);
 assert.equal((await call('/api/admin/'+revoked.id,'POST',{action:'review_phone'},true)).status,400);
 assert.equal((await list()).requests.find(r=>r.id===revoked.id).marketingConsent,true);
 await call('/api/status/'+revToken,'DELETE');
-const {id:marketingOnly}=await data('/api/request','POST',{...details,name:'Marketing only QA',marketingConsent:true});
+const {id:marketingOnly}=await oldRequest({...details,name:'Marketing only QA',marketingConsent:true});
 assert.equal((await list()).requests.find(r=>r.name==='Marketing only QA').phone,undefined);
 await call('/api/status/'+marketingOnly,'DELETE');
 const legacyId='b'.repeat(48),legacyToken='c'.repeat(48);
@@ -100,7 +104,7 @@ await call('/api/status/'+legacyToken,'POST',{action:'approve'});
 assert.deepEqual(await data('/api/status/'+legacyToken),{status:'approved',audioAvailable:true});
 console.log('Passed: explicit early-access consent, distinct marketing opt-in, revocation, final approval gate, manual review without ownership claims, old requests unaffected.');
 
-const {id:badToken}=await data('/api/request','POST',{...details,name:'Phone review QA',earlyPhoneReview:true,marketingConsent:true});
+const {id:badToken}=await newRequest({...details,name:'Phone review QA',marketingConsent:true});
 const bad=(await list()).requests.find(r=>r.name==='Phone review QA');
 assert.equal((await call('/api/admin/'+bad.id,'POST',{action:'reject_phone'})).status,401);
 assert.equal((await call('/api/admin/'+bad.id,'POST',{action:'reject_phone'},true)).status,200);
@@ -108,8 +112,44 @@ assert.deepEqual(await data('/api/status/'+badToken),{status:'rejected',rejectio
 const cancelled=(await list()).requests.find(r=>r.id===bad.id);assert.equal(cancelled.phone,undefined);assert.equal(cancelled.photo,undefined);assert.equal(cancelled.marketingConsent,undefined);
 assert.equal((await call('/api/status/'+badToken,'POST',{action:'listen'})).status,409);
 await call('/api/status/'+badToken,'DELETE');
-const {id:privateToken}=await data('/api/request','POST',{...details,name:'Private phone QA'});
+const {id:privateToken}=await oldRequest({...details,name:'Private phone QA'});
 const privateRecord=(await list()).requests.find(r=>r.name==='Private phone QA');
 assert.equal((await call('/api/admin/'+privateRecord.id,'POST',{action:'reject_phone'},true)).status,400);
 await call('/api/status/'+privateToken,'DELETE');
 console.log('Passed: audio-only disclosure, atomic single-use audio, invalid-number cancellation alert, no unauthorized phone review.');
+
+assert.equal((await call('/api/admin/invites','POST',{})).status,401);
+assert.equal((await call('/api/request','POST',{...details,earlyPhoneReview:true})).status,400);
+const code=await invite();assert.match(code,/^[a-f0-9]{32}$/);assert.equal((await data('/api/invite/'+code)).state,'available');
+assert.equal((await call('/i/'+code)).status,200);
+assert.equal((await call('/api/request','POST',{...details,inviteCode:code,earlyPhoneReview:false})).status,400);
+assert.equal((await data('/api/invite/'+code)).state,'available');
+const submissions=await Promise.all([call('/api/request','POST',{...details,name:'Invite QA',inviteCode:code,earlyPhoneReview:true}),call('/api/request','POST',{...details,name:'Invite replay QA',inviteCode:code,earlyPhoneReview:true})]);
+assert.deepEqual(submissions.map(r=>r.status).sort(),[201,409]);
+const invitationToken=(await submissions.find(r=>r.status===201).json()).id;
+assert.equal((await data('/api/invite/'+code)).state,'claimed');
+const inviteReq=(await list()).requests.find(r=>r.name==='Invite QA'||r.name==='Invite replay QA');
+assert.equal(inviteReq.phone,details.phone);assert.equal(inviteReq.marketingConsent,false);
+assert.equal((await call('/api/admin/'+inviteReq.id,'POST',{action:'review_phone'},true)).status,200);
+await call('/api/admin/'+inviteReq.id,'POST',{action:'approve',ownerPhoto,consent:true},true);
+await call('/api/status/'+invitationToken,'POST',{action:'view'});
+await call('/api/status/'+invitationToken,'POST',{action:'approve'});
+await call('/api/admin/'+inviteReq.id,'POST',{action:'finalize'},true);
+assert.equal((await data('/api/invite/'+code)).state,'claimed');
+assert.equal((await call('/api/status/'+invitationToken,'POST',{action:'listen'})).status,200);
+assert.equal((await data('/api/invite/'+code)).state,'expired');
+assert.equal((await call('/api/request','POST',{...details,inviteCode:code,earlyPhoneReview:true})).status,409);
+assert.equal((await call('/api/status/'+invitationToken,'POST',{action:'listen'})).status,409);
+await call('/api/status/'+invitationToken,'DELETE');
+assert.equal((await data('/api/invite/'+code)).state,'expired');
+const cancelCode=await invite();const {id:cancelToken}=await data('/api/request','POST',{...details,inviteCode:cancelCode,earlyPhoneReview:true});
+await call('/api/status/'+cancelToken,'POST',{action:'revoke_early_phone'});
+assert.deepEqual(await data('/api/status/'+cancelToken),{status:'rejected',rejectionReason:'consent_withdrawn'});
+assert.equal((await data('/api/invite/'+cancelCode)).state,'expired');
+await call('/api/status/'+cancelToken,'DELETE');
+const {id:grantToken}=await oldRequest({...details,name:'Old grant QA'});
+assert.equal((await list()).requests.find(r=>r.name==='Old grant QA').phone,undefined);
+assert.equal((await call('/api/status/'+grantToken,'POST',{action:'grant_early_phone'})).status,200);
+assert.equal((await list()).requests.find(r=>r.name==='Old grant QA').phone,details.phone);
+await call('/api/status/'+grantToken,'DELETE');
+console.log('Passed: unique invitations, concurrent claim protection, required disclosed admin phone review, expiry after audio or withdrawal, older requests only share after express consent.');
