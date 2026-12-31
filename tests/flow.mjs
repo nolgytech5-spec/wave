@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {createDecipheriv} from 'node:crypto';
 import app from '../app.js';
 const db=new Map();let rev=0;
 const env={OWNER_PHONE:'111222333444',ADMIN_KEY:'test-only',REQUESTS:{get:async k=>db.has(k)?{etag:db.get(k).etag,json:async()=>JSON.parse(db.get(k).v),text:async()=>db.get(k).v}:null,put:async(k,v,opts)=>{if(opts?.onlyIf&&db.get(k)?.etag!==opts.onlyIf.etagMatches)return null;const etag=String(++rev);db.set(k,{etag,v});return{etag}},delete:async k=>db.delete(k),list:async({prefix})=>({objects:[...db.keys()].filter(key=>key.startsWith(prefix)).map(key=>({key})),truncated:false})}};
@@ -131,13 +132,19 @@ const invitationToken=(await submissions.find(r=>r.status===201).json()).id;
 assert.equal((await data('/api/invite/'+code)).state,'claimed');
 const inviteReq=(await list()).requests.find(r=>r.name==='Invite QA'||r.name==='Invite replay QA');
 assert.equal(inviteReq.phone,details.phone);assert.equal(inviteReq.marketingConsent,undefined);
+const prepared=await call('/api/status/'+invitationToken,'POST',{action:'prepare_audio'});assert.equal(prepared.status,200);assert.equal(prepared.headers.get('Content-Type'),'application/octet-stream');assert.equal(prepared.headers.get('Cache-Control'),'no-store');
+const envelope=Buffer.from(await prepared.arrayBuffer());assert(envelope.length>100000);assert.notEqual(envelope.toString('ascii',0,4),'RIFF');
+assert.equal((await call('/api/status/'+invitationToken,'POST',{action:'listen',sealed:true})).status,409);
+assert.equal((await data('/api/invite/'+code)).state,'claimed');
+
 assert.equal((await call('/api/admin/'+inviteReq.id,'POST',{action:'review_phone'},true)).status,200);
 await call('/api/admin/'+inviteReq.id,'POST',{action:'approve',ownerPhoto,consent:true},true);
 await call('/api/status/'+invitationToken,'POST',{action:'view'});
 await call('/api/status/'+invitationToken,'POST',{action:'approve'});
 await call('/api/admin/'+inviteReq.id,'POST',{action:'finalize'},true);
 assert.equal((await data('/api/invite/'+code)).state,'claimed');
-assert.equal((await call('/api/status/'+invitationToken,'POST',{action:'listen'})).status,200);
+const keyCalls=await Promise.all([call('/api/status/'+invitationToken,'POST',{action:'listen',sealed:true}),call('/api/status/'+invitationToken,'POST',{action:'listen',sealed:true})]);assert.deepEqual(keyCalls.map(v=>v.status).sort(),[200,409]);const keyResponse=keyCalls.find(v=>v.status===200);const unlockKey=Buffer.from(await keyResponse.arrayBuffer());assert.equal(unlockKey.length,32);const decipher=createDecipheriv('aes-256-gcm',unlockKey,envelope.subarray(0,12));decipher.setAuthTag(envelope.subarray(-16));const speech=Buffer.concat([decipher.update(envelope.subarray(12,-16)),decipher.final()]);assert.equal(speech.toString('ascii',0,4),'RIFF');const seconds=(speech.length-44)/12000;assert(seconds>8&&seconds<16);assert.equal((await call('/api/status/'+invitationToken,'POST',{action:'prepare_audio'})).status,409);
+console.log('Passed: encrypted prefetch before approval, one-time 32-byte unlock after approval, valid faster speech ('+seconds.toFixed(2)+'s), replay blocked.');
 assert.equal((await data('/api/invite/'+code)).state,'expired');
 assert.equal((await call('/api/request','POST',{...details,inviteCode:code,earlyPhoneReview:true})).status,409);
 assert.equal((await call('/api/status/'+invitationToken,'POST',{action:'listen'})).status,409);
