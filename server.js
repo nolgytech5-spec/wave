@@ -12,14 +12,14 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL,max:5,connectionT
 await pool.query('CREATE TABLE IF NOT EXISTS exchange_records (k text PRIMARY KEY, v text NOT NULL, version text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())');
 const REQUESTS={
  async get(k){const {rows}=await pool.query('SELECT v,version FROM exchange_records WHERE k=$1',[k]);const r=rows[0];return r?{etag:r.version,json:async()=>JSON.parse(r.v),text:async()=>r.v}:null},
- async put(k,v,opts){const version=randomUUID();if(opts?.onlyIf?.etagMatches){const result=await pool.query('UPDATE exchange_records SET v=$2,version=$3 WHERE k=$1 AND version=$4 RETURNING version',[k,v,version,opts.onlyIf.etagMatches]);return result.rowCount?{etag:version}:null}
+ async put(k,v,opts){const version=randomUUID();if(opts?.onlyIf?.absent){const result=await pool.query('INSERT INTO exchange_records(k,v,version) VALUES($1,$2,$3) ON CONFLICT(k) DO NOTHING RETURNING version',[k,v,version]);return result.rowCount?{etag:version}:null}if(opts?.onlyIf?.etagMatches){const result=await pool.query('UPDATE exchange_records SET v=$2,version=$3 WHERE k=$1 AND version=$4 RETURNING version',[k,v,version,opts.onlyIf.etagMatches]);return result.rowCount?{etag:version}:null}
   await pool.query('INSERT INTO exchange_records(k,v,version) VALUES($1,$2,$3) ON CONFLICT(k) DO UPDATE SET v=EXCLUDED.v,version=EXCLUDED.version',[k,v,version]);return{etag:version}},
  async delete(k){await pool.query('DELETE FROM exchange_records WHERE k=$1',[k])},
  async list({prefix='',limit=100,cursor}){const {rows}=await pool.query('SELECT k FROM exchange_records WHERE starts_with(k,$1) AND k > $2 ORDER BY k LIMIT $3',[prefix,cursor||'',limit+1]);const page=rows.slice(0,limit);return{objects:page.map(r=>({key:r.k})),truncated:rows.length>limit,cursor:page.at(-1)?.k}}
 };
 const env={REQUESTS,OWNER_PHONE:process.env.OWNER_PHONE,ADMIN_KEY:process.env.ADMIN_KEY};
 const maxBytes=300000;
-const cleanup=async()=>{try{await pool.query("DELETE FROM exchange_records WHERE created_at < now() - interval '7 days'")}catch{console.error('Expiry cleanup temporarily unavailable')}};
+const cleanup=async()=>{try{await pool.query("DELETE FROM exchange_records WHERE (starts_with(k,'invite/') AND created_at < now() - interval '14 days') OR (NOT starts_with(k,'invite/') AND created_at < now() - interval '7 days')")}catch{console.error('Expiry cleanup temporarily unavailable')}};
 await cleanup();const timer=setInterval(cleanup,3600000);timer.unref();
 const server=createServer(async(req,res)=>{
  try{
